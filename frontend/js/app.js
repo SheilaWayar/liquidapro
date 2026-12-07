@@ -330,6 +330,9 @@ async function renderLegajos() {
   } catch (err) { mostrarErrorEnPantalla(err); }
 }
 
+const ACTIVIDAD_RURAL = 'Trabajador agrario Ley 26.727';
+const ACTIVIDAD_LUBRICENTRO = 'Lubricentro';
+
 async function abrirFormLegajo(id) {
   const clientes = await DB.getClientes();
   if (!clientes.length) { alert('Primero tenés que cargar al menos un cliente.'); return; }
@@ -341,6 +344,9 @@ async function abrirFormLegajo(id) {
   const esPermanente = !l.tipoContrato || /indeterminado|^\s*permanente/i.test(l.tipoContrato);
   // Legajo RURAL: se reconoce por la Actividad "Trabajador agrario Ley 26.727" (se guarda en el campo C.C.T.)
   const esRural = /26\.?727|agrario/i.test(l.cct || '');
+  // Legajo LUBRICENTRO: se reconoce por la Actividad "Lubricentro" (se guarda en el campo C.C.T.)
+  const esLubricentro = /lubricentro/i.test(l.cct || '');
+  const usaActividad = esRural || esLubricentro;
   abrirModal(`
     <h3>${id ? 'Editar' : 'Nuevo'} legajo</h3>
     <div class="form-row"><label>Cliente (empleador)</label>
@@ -350,8 +356,9 @@ async function abrirFormLegajo(id) {
     </div>
     <div class="form-row"><label>Categoría de liquidación</label>
       <select class="input" id="fEsRural" onchange="alternarCamposRural()">
-        <option value="no" ${esRural ? '' : 'selected'}>Otra categoría (Mensual / Gastronómico / Metalúrgica)</option>
+        <option value="no" ${usaActividad ? '' : 'selected'}>Otra categoría (Mensual / Gastronómico / Metalúrgica)</option>
         <option value="si" ${esRural ? 'selected' : ''}>Rural</option>
+        <option value="lubricentro" ${esLubricentro ? 'selected' : ''}>Lubricentro</option>
       </select>
     </div>
     <div class="grid-2">
@@ -382,8 +389,8 @@ async function abrirFormLegajo(id) {
     </div>
     <div class="grid-2">
       <div><label>Obra Social</label><input class="input" id="fObraSocial" value="${l.obraSocial || ''}"></div>
-      <div id="fWrapCct" style="display:${esRural ? 'none' : 'block'}"><label>C.C.T.</label><input class="input" id="fCct" value="${esRural ? '' : (l.cct || '')}" placeholder="130/75"></div>
-      <div id="fWrapActividad" style="display:${esRural ? 'block' : 'none'}"><label>Actividad</label><input class="input" id="fActividad" value="${ACTIVIDAD_RURAL}" readonly></div>
+      <div id="fWrapCct" style="display:${usaActividad ? 'none' : 'block'}"><label>C.C.T.</label><input class="input" id="fCct" value="${usaActividad ? '' : (l.cct || '')}" placeholder="130/75"></div>
+      <div id="fWrapActividad" style="display:${usaActividad ? 'block' : 'none'}"><label>Actividad</label><input class="input" id="fActividad" value="${esLubricentro ? ACTIVIDAD_LUBRICENTRO : ACTIVIDAD_RURAL}" readonly></div>
     </div>
     <div class="grid-2">
       <div><label>Banco de pago</label><input class="input" id="fBancoPago" value="${l.banco || ''}"></div>
@@ -396,16 +403,17 @@ async function abrirFormLegajo(id) {
   `);
 }
 
-const ACTIVIDAD_RURAL = 'Trabajador agrario Ley 26.727';
-
-/** Legajo rural: "Tarea desempeñada" pasa a ser "Modalidad de contratación" y aparece la Actividad */
+/** Rural: "Tarea desempeñada" pasa a ser "Modalidad de contratación". Rural y Lubricentro muestran la Actividad en lugar del C.C.T. */
 function alternarCamposRural() {
-  const rural = document.getElementById('fEsRural').value === 'si';
+  const val = document.getElementById('fEsRural').value;
+  const rural = val === 'si';
+  const lubricentro = val === 'lubricentro';
   document.getElementById('lblTarea').textContent = rural ? 'Modalidad de contratación' : 'Tarea desempeñada';
   const t = document.getElementById('fTarea');
   if (rural) t.setAttribute('list', 'listaModalidades'); else t.removeAttribute('list');
-  document.getElementById('fWrapCct').style.display = rural ? 'none' : 'block';
-  document.getElementById('fWrapActividad').style.display = rural ? 'block' : 'none';
+  document.getElementById('fWrapCct').style.display = (rural || lubricentro) ? 'none' : 'block';
+  document.getElementById('fWrapActividad').style.display = (rural || lubricentro) ? 'block' : 'none';
+  document.getElementById('fActividad').value = rural ? ACTIVIDAD_RURAL : (lubricentro ? ACTIVIDAD_LUBRICENTRO : '');
 }
 
 async function guardarLegajo(id) {
@@ -414,6 +422,7 @@ async function guardarLegajo(id) {
     const cuil = document.getElementById('fCuil').value.trim();
     const legajoNum = document.getElementById('fLegajoNum').value.trim();
     if (!nombre || !cuil || !legajoNum) { alert('Nombre, CUIL y N° de legajo son obligatorios.'); return; }
+    const categoriaLiq = document.getElementById('fEsRural').value;
     const legajo = {
       id: id || undefined,
       clienteId: document.getElementById('fClienteId').value,
@@ -424,7 +433,9 @@ async function guardarLegajo(id) {
       categoria: document.getElementById('fCategoria').value.trim(),
       tarea: document.getElementById('fTarea').value.trim(),
       obraSocial: document.getElementById('fObraSocial').value.trim(),
-      cct: document.getElementById('fEsRural').value === 'si' ? ACTIVIDAD_RURAL : document.getElementById('fCct').value.trim(),
+      cct: categoriaLiq === 'si' ? ACTIVIDAD_RURAL
+        : categoriaLiq === 'lubricentro' ? ACTIVIDAD_LUBRICENTRO
+        : document.getElementById('fCct').value.trim(),
       banco: document.getElementById('fBancoPago').value.trim(),
       basico: document.getElementById('fBasico').value
     };
@@ -804,8 +815,9 @@ async function renderHistorialLiquidaciones() {
     const [todas, clientes, legajos] = await Promise.all([
       DB.getLiquidaciones(), DB.getClientes(), DB.getLegajos()
     ]);
-    // Rural y Metalúrgica (módulos nuevos) tienen su propio historial en su pantalla
-    const liqs = todas.filter(l => l.tipoLiquidacion !== 'rural' && !(l.resultado && (l.resultado.modoUOM || l.resultado.modoGastro)));
+    // Rural, Metalúrgica, Gastronómico y Lubricentro (módulos independientes) tienen su propio historial en su pantalla
+    const liqs = todas.filter(l => l.tipoLiquidacion !== 'rural' &&
+      !(l.resultado && (l.resultado.modoUOM || l.resultado.modoGastro || l.resultado.modoLubri)));
     const tbody = document.getElementById('tablaHistorialLiq');
     tbody.innerHTML = '';
     document.getElementById('msgSinHistorial').style.display = liqs.length ? 'none' : 'block';
@@ -836,6 +848,8 @@ async function verReciboGuardado(id) {
     if (liq.resultado && liq.resultado.modoUOM) { await Metalurgica.verRecibo(id); return; }
     // Idem para los recibos gastronómicos (módulo independiente)
     if (liq.resultado && liq.resultado.modoGastro) { await Gastronomico.verRecibo(id); return; }
+    // Idem para los recibos de lubricentro (módulo independiente)
+    if (liq.resultado && liq.resultado.modoLubri) { await Lubricentro.verRecibo(id); return; }
     // Idem para los recibos rurales (módulo independiente)
     if (liq.tipoLiquidacion === 'rural' || (liq.resultado && liq.resultado.modoRural)) { await Rural.verRecibo(id); return; }
     const [cliente, legajo] = await Promise.all([DB.getCliente(liq.clienteId), DB.getLegajo(liq.legajoId)]);
