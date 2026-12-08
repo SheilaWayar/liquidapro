@@ -1,39 +1,41 @@
-/* VERSION v1 — lubricentro.js */
+/* VERSION v2 — lubricentro.js */
 /* =========================================================
    lubricentro.js
    MÓDULO INDEPENDIENTE de liquidación LUBRICENTRO.
    Mismo formato que Gastronómico, con estas diferencias:
-   - El concepto principal se llama "1/2 jornada" (básico x cantidad)
+   - El concepto principal es la "Remuneración básica 1/2 jornada" (importe único, sin cantidad)
    - Retención extra: "Aporte adicional obra social (Ley n° 26474)" = 3% del total remunerativo
    - "Período abonado" se puede cargar a mano (texto libre) además del mes
 
    Reglas:
-   - Total básico        = remuneración básica x cantidad de 1/2 jornadas
+   - Remuneración básica 1/2 jornada = importe cargado
    - Otros remunerativos = conceptos e importes cargados a mano
-   - Base de cálculo     = total básico + otros remunerativos
+   - Base de cálculo     = remuneración básica + otros remunerativos
    - Antigüedad          = % (manual) sobre la base de cálculo
-   - Complemento servicio= 12% sobre la base de cálculo
-   - Asistencia          = 10% sobre la base de cálculo
-   - Total remunerativo  = base + antigüedad + complemento + asistencia
+   - Asistencia          = 8% sobre la base de cálculo
+   - Total remunerativo  = base + antigüedad + asistencia
    - No remunerativos    = conceptos e importes cargados a mano
-   - Retenciones y contribuciones: % fijos sobre el total remunerativo (ver PARAM)
-   - Riesgo de trabajo - FFEP y Seguro colectivo de vida obligatorio: importe manual
+   - Retenciones: % fijos sobre el total remunerativo (ver PARAM)
+   - Contribuciones:
+       * % fijos sobre el total remunerativo (ver PARAM)
+       * Mutual sindicato  = 1% sobre la base de cálculo (remuneración básica)
+       * Aporte gremial    = 2% sobre base de cálculo + antigüedad + asistencia
+       * Riesgo de trabajo - FFEP y ART N° 26: importe manual
    Solo reutiliza la capa de datos (DB) para clientes, legajos y liquidaciones.
 ========================================================= */
 
 const Lubricentro = (() => {
 
   const PARAM = {
-    complementoServicioPct: 12,
-    asistenciaPct: 10,
+    asistenciaPct: 8,             // sobre la base de cálculo (remuneración básica)
+    mutualSindicatoPct: 1,        // sobre la base de cálculo (remuneración básica)
+    aporteGremialPct: 2,          // sobre base de cálculo + antigüedad + asistencia
     retenciones: [                // todas sobre el total remunerativo
       { nombre: 'Jubilación', pct: 11 },
       { nombre: 'Ley 19.032', pct: 3 },
       { nombre: 'Obra Social', pct: 3 },
       { nombre: 'Aporte adicional obra social (Ley n° 26474)', pct: 3 },
-      { nombre: 'Obra Social diferencia jornada parcial', pct: 3 },
-      { nombre: 'Cuota sindical', pct: 2.5 },
-      { nombre: 'Seguro de vida y sepelio', pct: 1 }
+      { nombre: 'Cuota sindical', pct: 2.5 }
     ],
     contribuciones: [             // todas sobre el total remunerativo
       { nombre: 'SIPA - Ley 24.241', pct: 10.77 },
@@ -41,9 +43,7 @@ const Lubricentro = (() => {
       { nombre: 'Obra Social', pct: 6 },
       { nombre: 'Obra Social diferencia jornada parcial', pct: 6 },
       { nombre: 'Asignaciones Familiares', pct: 4.7 },
-      { nombre: 'Fondo Nacional de Empleo', pct: 0.94 },
-      { nombre: 'Fondo convencional', pct: 2 },
-      { nombre: 'Seguro de vida y sepelio', pct: 1 }
+      { nombre: 'Fondo Nacional de Empleo', pct: 0.94 }
     ]
   };
 
@@ -93,9 +93,7 @@ const Lubricentro = (() => {
   ========================================================= */
   function calcular(d) {
     const basico = num(d.basico);
-    const cantidad = num(d.cantidad);
-
-    const totalBasico = r2(basico * cantidad);
+    const totalBasico = r2(basico);
 
     const remAdicionales = (d.remAdicionales || []).map(x => ({ concepto: x.concepto, importe: r2(num(x.importe)) }));
     const totalRemAdicionales = r2(suma(remAdicionales.map(x => x.importe)));
@@ -103,10 +101,9 @@ const Lubricentro = (() => {
 
     const antiguedadPct = num(d.antigPct);
     const antiguedadImporte = r2(baseCalculo * antiguedadPct / 100);
-    const complementoImporte = r2(baseCalculo * PARAM.complementoServicioPct / 100);
     const asistenciaImporte = r2(baseCalculo * PARAM.asistenciaPct / 100);
 
-    const totalRemunerativo = r2(baseCalculo + antiguedadImporte + complementoImporte + asistenciaImporte);
+    const totalRemunerativo = r2(baseCalculo + antiguedadImporte + asistenciaImporte);
 
     const noRemAdicionales = (d.noRemAdicionales || []).map(x => ({ concepto: x.concepto, importe: r2(num(x.importe)) }));
     const totalNoRemunerativo = r2(suma(noRemAdicionales.map(x => x.importe)));
@@ -120,8 +117,18 @@ const Lubricentro = (() => {
     const contribuciones = PARAM.contribuciones.map(x => ({
       nombre: x.nombre, pct: x.pct, importe: r2(totalRemunerativo * x.pct / 100)
     }));
+    // Mutual sindicato: 1% sobre la remuneración básica (base de cálculo)
+    contribuciones.push({
+      nombre: 'Mutual sindicato', pct: PARAM.mutualSindicatoPct,
+      importe: r2(baseCalculo * PARAM.mutualSindicatoPct / 100)
+    });
+    // Aporte gremial: 2% sobre remuneración básica + antigüedad + asistencia
+    contribuciones.push({
+      nombre: 'Aporte gremial', pct: PARAM.aporteGremialPct,
+      importe: r2((baseCalculo + antiguedadImporte + asistenciaImporte) * PARAM.aporteGremialPct / 100)
+    });
     contribuciones.push({ nombre: 'Riesgo de trabajo - FFEP', pct: null, unidad: '1', importe: r2(num(d.ffepImporte)) });
-    contribuciones.push({ nombre: 'Seguro colectivo de vida obligatorio', pct: null, unidad: '1', importe: r2(num(d.seguroColectivoImporte)) });
+    contribuciones.push({ nombre: 'ART N° 26', pct: null, unidad: '1', importe: r2(num(d.art26Importe)) });
     const totalContribuciones = r2(suma(contribuciones.map(x => x.importe)));
 
     return {
@@ -130,9 +137,8 @@ const Lubricentro = (() => {
       lugarPago: String(d.lugar || '').trim(),
       fechaPagoAportes: d.fechaPagoAportes || '',
       periodoDepositado: d.periodoDepositado || '',
-      basico, cantidad, totalBasico, totalRemAdicionales, baseCalculo,
+      basico, totalBasico, totalRemAdicionales, baseCalculo,
       antiguedadPct, antiguedadImporte,
-      complementoPct: PARAM.complementoServicioPct, complementoImporte,
       asistenciaPct: PARAM.asistenciaPct, asistenciaImporte,
       totalRemunerativo, remAdicionales, noRemAdicionales, totalNoRemunerativo,
       descuentos, totalDescuentos, neto,
@@ -157,6 +163,12 @@ const Lubricentro = (() => {
     const filasDesc = r.descuentos.map(x => `<tr><td>${x.nombre}</td><td class="num">${x.pct}%</td>${v}${v}<td class="num">${fmt(x.importe)}</td></tr>`).join('');
     const filasContrib = r.contribuciones.map(x =>
       `<tr><td>${x.nombre}</td><td class="num">${x.pct !== null && x.pct !== undefined ? x.pct + '%' : (x.unidad || '')}</td><td class="num">${fmt(x.importe)}</td></tr>`).join('');
+
+    // Compatibilidad con liquidaciones viejas guardadas (tenían cantidad de 1/2 jornada y complemento de servicio)
+    const unidadBasico = r.cantidad ? r.cantidad : '';
+    const filaComplemento = r.complementoImporte
+      ? `<tr><td>Complemento de servicio</td><td class="num">${r.complementoPct}%</td><td class="num">${fmt(r.complementoImporte)}</td>${v}${v}</tr>`
+      : '';
 
     const bloqueFirma = esDuplicado
       ? `<div class="recibo-firma"><div class="linea"></div>Firma del empleador</div>`
@@ -186,7 +198,7 @@ const Lubricentro = (() => {
       <div class="recibo-grid cols-3">
         <div><div class="label">Tipo de contrato</div><div class="valor">${legajo.tipoContrato || '—'}</div></div>
         <div><div class="label">Obra social</div><div class="valor">${legajo.obraSocial || '—'}</div></div>
-        <div><div class="label">Remuneración básica</div><div class="valor">${fmt(r.basico)}</div></div>
+        <div><div class="label">Remuneración básica 1/2 jornada</div><div class="valor">${fmt(r.basico)}</div></div>
       </div>
       <div class="recibo-grid cols-5" style="grid-template-columns:repeat(6,1fr)">
         <div><div class="label">Fecha ingreso</div><div class="valor">${fecha(legajo.fechaIngreso)}</div></div>
@@ -202,9 +214,9 @@ const Lubricentro = (() => {
           <tr><th style="width:34%">Conceptos</th><th>Un.</th><th>Remunerativo</th><th>No remunerativo</th><th>Descuentos</th></tr>
         </thead>
         <tbody>
-          <tr><td>1/2 jornada</td><td class="num">${r.cantidad}</td><td class="num">${fmt(r.totalBasico)}</td>${v}${v}</tr>
+          <tr><td>Remuneración básica 1/2 jornada</td><td class="num">${unidadBasico}</td><td class="num">${fmt(r.totalBasico)}</td>${v}${v}</tr>
           <tr><td>Antigüedad</td><td class="num">${r.antiguedadPct}%</td><td class="num">${fmt(r.antiguedadImporte)}</td>${v}${v}</tr>
-          <tr><td>Complemento de servicio</td><td class="num">${r.complementoPct}%</td><td class="num">${fmt(r.complementoImporte)}</td>${v}${v}</tr>
+          ${filaComplemento}
           <tr><td>Asistencia</td><td class="num">${r.asistenciaPct}%</td><td class="num">${fmt(r.asistenciaImporte)}</td>${v}${v}</tr>
           ${filasRem}
           ${filasNoRem}
@@ -329,20 +341,18 @@ const Lubricentro = (() => {
   }
 
   function actualizarPreview() {
-    const totalBasico = r2(num($('lubBasico').value) * num($('lubCantidad').value));
+    const totalBasico = r2(num($('lubBasico').value));
     const otros = r2(suma(leerFilas('lubListaRem').map(f => num(f.importe))));
     const base = r2(totalBasico + otros);
     const pct = num($('lubAntigPct').value);
     const antig = r2(base * pct / 100);
-    const comp = r2(base * PARAM.complementoServicioPct / 100);
     const asis = r2(base * PARAM.asistenciaPct / 100);
     $('lubPreviewTexto').innerHTML =
-      `1/2 jornada: <strong>${fmt(totalBasico)}</strong>` +
+      `Remuneración básica 1/2 jornada: <strong>${fmt(totalBasico)}</strong>` +
       (otros ? ` · Otros remunerativos: <strong>${fmt(otros)}</strong> · Base de cálculo: <strong>${fmt(base)}</strong>` : '') + ` · ` +
       `Antigüedad (${pct}%): <strong>${fmt(antig)}</strong> · ` +
-      `Complemento de servicio (${PARAM.complementoServicioPct}%): <strong>${fmt(comp)}</strong> · ` +
       `Asistencia (${PARAM.asistenciaPct}%): <strong>${fmt(asis)}</strong><br>` +
-      `Total remunerativo: <strong>${fmt(r2(base + antig + comp + asis))}</strong>`;
+      `Total remunerativo: <strong>${fmt(r2(base + antig + asis))}</strong>`;
   }
 
   function agregarFila(contenedorId, tipo) {
@@ -381,10 +391,9 @@ const Lubricentro = (() => {
 
       const resultado = calcular({
         basico: $('lubBasico').value,
-        cantidad: $('lubCantidad').value,
         antigPct: $('lubAntigPct').value,
         ffepImporte: $('lubFfep').value,
-        seguroColectivoImporte: $('lubSeguroColectivo').value,
+        art26Importe: $('lubArt26').value,
         lugar: $('lubLugar').value,
         fechaPagoAportes: $('lubFechaAportes').value,
         periodoDepositado: $('lubPeriodoDepositado').value,
@@ -499,7 +508,7 @@ const Lubricentro = (() => {
       $('lubResultadoCard').style.display = 'none';
     });
 
-    ['lubBasico', 'lubCantidad', 'lubAntigPct'].forEach(id => $(id).addEventListener('input', actualizarPreview));
+    ['lubBasico', 'lubAntigPct'].forEach(id => $(id).addEventListener('input', actualizarPreview));
 
     $('btnLubAddRem').addEventListener('click', () => agregarFila('lubListaRem', 'rem'));
     $('btnLubAddNoRem').addEventListener('click', () => agregarFila('lubListaNoRem', 'norem'));
