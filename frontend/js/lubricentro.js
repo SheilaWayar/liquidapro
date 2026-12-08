@@ -18,9 +18,10 @@
    - Retenciones: % fijos sobre el total remunerativo (ver PARAM)
    - Contribuciones:
        * % fijos sobre el total remunerativo (ver PARAM)
-       * Mutual sindicato  = 1% sobre la base de cálculo (remuneración básica)
+       * Mutual sindicato  = 1% sobre el total remunerativo (también va como retención)
+       * ART N° 26         = 2% sobre el total remunerativo
        * Aporte gremial    = 2% sobre base de cálculo + antigüedad + asistencia
-       * Riesgo de trabajo - FFEP y ART N° 26: importe manual
+       * Riesgo de trabajo - FFEP: importe manual
    Solo reutiliza la capa de datos (DB) para clientes, legajos y liquidaciones.
 ========================================================= */
 
@@ -28,14 +29,14 @@ const Lubricentro = (() => {
 
   const PARAM = {
     asistenciaPct: 8,             // sobre la base de cálculo (remuneración básica)
-    mutualSindicatoPct: 1,        // sobre la base de cálculo (remuneración básica)
     aporteGremialPct: 2,          // sobre base de cálculo + antigüedad + asistencia
     retenciones: [                // todas sobre el total remunerativo
       { nombre: 'Jubilación', pct: 11 },
       { nombre: 'Ley 19.032', pct: 3 },
       { nombre: 'Obra Social', pct: 3 },
       { nombre: 'Aporte adicional obra social (Ley n° 26474)', pct: 3 },
-      { nombre: 'Cuota sindical', pct: 2.5 }
+      { nombre: 'Cuota sindical', pct: 2 },
+      { nombre: 'Mutual sindicato', pct: 1 }
     ],
     contribuciones: [             // todas sobre el total remunerativo
       { nombre: 'SIPA - Ley 24.241', pct: 10.77 },
@@ -43,7 +44,9 @@ const Lubricentro = (() => {
       { nombre: 'Obra Social', pct: 6 },
       { nombre: 'Obra Social diferencia jornada parcial', pct: 6 },
       { nombre: 'Asignaciones Familiares', pct: 4.7 },
-      { nombre: 'Fondo Nacional de Empleo', pct: 0.94 }
+      { nombre: 'Fondo Nacional de Empleo', pct: 0.94 },
+      { nombre: 'Mutual sindicato', pct: 1 },
+      { nombre: 'ART N° 26', pct: 2 }
     ]
   };
 
@@ -117,18 +120,12 @@ const Lubricentro = (() => {
     const contribuciones = PARAM.contribuciones.map(x => ({
       nombre: x.nombre, pct: x.pct, importe: r2(totalRemunerativo * x.pct / 100)
     }));
-    // Mutual sindicato: 1% sobre la remuneración básica (base de cálculo)
-    contribuciones.push({
-      nombre: 'Mutual sindicato', pct: PARAM.mutualSindicatoPct,
-      importe: r2(baseCalculo * PARAM.mutualSindicatoPct / 100)
-    });
     // Aporte gremial: 2% sobre remuneración básica + antigüedad + asistencia
     contribuciones.push({
       nombre: 'Aporte gremial', pct: PARAM.aporteGremialPct,
       importe: r2((baseCalculo + antiguedadImporte + asistenciaImporte) * PARAM.aporteGremialPct / 100)
     });
     contribuciones.push({ nombre: 'Riesgo de trabajo - FFEP', pct: null, unidad: '1', importe: r2(num(d.ffepImporte)) });
-    contribuciones.push({ nombre: 'ART N° 26', pct: null, unidad: '1', importe: r2(num(d.art26Importe)) });
     const totalContribuciones = r2(suma(contribuciones.map(x => x.importe)));
 
     return {
@@ -393,7 +390,6 @@ const Lubricentro = (() => {
         basico: $('lubBasico').value,
         antigPct: $('lubAntigPct').value,
         ffepImporte: $('lubFfep').value,
-        art26Importe: $('lubArt26').value,
         lugar: $('lubLugar').value,
         fechaPagoAportes: $('lubFechaAportes').value,
         periodoDepositado: $('lubPeriodoDepositado').value,
