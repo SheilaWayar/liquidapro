@@ -1,4 +1,4 @@
-/* VERSION v3 — lubricentro.js */
+/* VERSION v4 — lubricentro.js */
 /* =========================================================
    lubricentro.js
    MÓDULO INDEPENDIENTE de liquidación LUBRICENTRO.
@@ -120,6 +120,10 @@ const Lubricentro = (() => {
   function aplicarModo() {
     const ver = esFinal() ? 'none' : '';
     ['lubBasico', 'lubAntigPct', 'lubSac'].forEach(id => { cajaDe($(id)).style.display = ver; });
+
+    // Liquidación final: no se pide mes ni texto de período
+    $('lubPeriodo').style.display = ver;
+    cajaDe($('lubPeriodoManual')).style.display = ver;
 
     const lista = $('lubListaRem');
     const ayuda = lista.previousElementSibling;
@@ -442,10 +446,14 @@ const Lubricentro = (() => {
     try {
       const clienteId = $('lubCliente').value;
       const legajoId = $('lubLegajo').value;
-      const periodo = $('lubPeriodo').value;
+      // En liquidación final no se carga el mes: se guarda el actual solo como dato interno
+      const hoy = new Date();
+      const periodo = esFinal()
+        ? `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`
+        : $('lubPeriodo').value;
       const periodoManual = $('lubPeriodoManual').value.trim();
       const fechaPago = $('lubFechaRecibo').value;
-      if (!clienteId || !legajoId || !periodo) { alert('Completá cliente, legajo y período antes de calcular.'); return; }
+      if (!clienteId || !legajoId || !periodo) { alert(esFinal() ? 'Completá cliente y legajo antes de calcular.' : 'Completá cliente, legajo y período antes de calcular.'); return; }
       if (esFinal() && !leerFilas('lubListaNoRem').length) {
         alert('Cargá al menos un concepto no remunerativo (nombre e importe).');
         return;
@@ -472,7 +480,7 @@ const Lubricentro = (() => {
       const periodoBase = periodoManual || periodoAuto;
       contexto = {
         clienteId, legajoId, periodo,
-        periodoTexto: resultado.esFinal ? `LIQUIDACIÓN FINAL - ${periodoBase}` : periodoBase,
+        periodoTexto: resultado.esFinal ? 'LIQUIDACIÓN FINAL' : periodoBase,
         fechaPago, tipoLiquidacion: 'lubricentro', resultado
       };
 
@@ -558,6 +566,8 @@ const Lubricentro = (() => {
       sel.innerHTML = '<option value="">Seleccionar legajo...</option>' +
         legajos.map(l => `<option value="${l.id}">${l.legajo} - ${l.nombre}</option>`).join('');
       sel.disabled = !e.target.value;
+      $('lubTipo').value = 'mensual';
+      aplicarModo();
       ocultarFormulario();
     });
 
