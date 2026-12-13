@@ -1,4 +1,4 @@
-/* VERSION v2 — lubricentro.js */
+/* VERSION v3 — lubricentro.js */
 /* =========================================================
    lubricentro.js
    MÓDULO INDEPENDIENTE de liquidación LUBRICENTRO.
@@ -13,8 +13,10 @@
    - Base de cálculo     = remuneración básica + otros remunerativos
    - Antigüedad          = % (manual) sobre la base de cálculo
    - Asistencia          = 8% sobre la base de cálculo
-   - Total remunerativo  = base + antigüedad + asistencia
+   - SAC Proporcional    = importe manual opcional (NO suma a antigüedad ni asistencia)
+   - Total remunerativo  = base + antigüedad + asistencia + SAC proporcional
    - No remunerativos    = conceptos e importes cargados a mano
+   - Liquidación final   = solo conceptos no remunerativos
    - Retenciones: % fijos sobre el total remunerativo (ver PARAM)
    - Contribuciones:
        * % fijos sobre el total remunerativo (ver PARAM)
@@ -27,7 +29,7 @@
 const Lubricentro = (() => {
 
   const PARAM = {
-    asistenciaPct: 8,             // sobre la base de cálculo (remuneración básica)
+    asistenciaPct: 8,             // sobre la base de cálculo
     retenciones: [                // todas sobre el total remunerativo
       { nombre: 'Jubilación', pct: 11 },
       { nombre: 'Ley 19.032', pct: 3 },
@@ -90,11 +92,54 @@ const Lubricentro = (() => {
   }
 
   /* =========================================================
+     CAMPOS NUEVOS (se crean desde acá, no hace falta tocar el HTML)
+  ========================================================= */
+  const esFinal = () => !!$('lubTipo') && $('lubTipo').value === 'final';
+
+  // Devuelve el contenedor del campo solo si tiene un único control
+  const cajaDe = (el) => el.parentElement.querySelectorAll('input, select').length === 1 ? el.parentElement : el;
+
+  function crearCampo(despuesDe, etiqueta, control) {
+    const ref = cajaDe($(despuesDe));
+    const caja = document.createElement('div');
+    if (ref !== $(despuesDe)) caja.className = ref.className;
+    caja.innerHTML = `<label>${etiqueta}</label>${control}`;
+    ref.insertAdjacentElement('afterend', caja);
+  }
+
+  function prepararCampos() {
+    crearCampo('lubPeriodoManual', 'Tipo de liquidación',
+      '<select class="input" id="lubTipo"><option value="mensual">Mensual</option><option value="final">Liquidación final</option></select>');
+    crearCampo('lubAntigPct', 'SAC Proporcional ($) — opcional',
+      '<input class="input" id="lubSac" type="number" step="0.01" placeholder="Importe">');
+    $('lubTipo').addEventListener('change', () => { aplicarModo(); actualizarPreview(); });
+    $('lubSac').addEventListener('input', actualizarPreview);
+  }
+
+  // En liquidación final se oculta todo lo remunerativo
+  function aplicarModo() {
+    const ver = esFinal() ? 'none' : '';
+    ['lubBasico', 'lubAntigPct', 'lubSac'].forEach(id => { cajaDe($(id)).style.display = ver; });
+
+    const lista = $('lubListaRem');
+    const ayuda = lista.previousElementSibling;
+    [lista, $('btnLubAddRem'), ayuda, ayuda.previousElementSibling].forEach(el => { el.style.display = ver; });
+
+    $('lubPreviewTexto').previousElementSibling.textContent =
+      esFinal() ? 'Liquidación final' : 'Conceptos remunerativos (automáticos)';
+  }
+
+  /* =========================================================
      CÁLCULO
   ========================================================= */
   function calcular(d) {
+    const final = !!d.esFinal;
+    // En liquidación final se ignora todo lo remunerativo
+    if (final) d = { ...d, basico: 0, antigPct: 0, sac: 0, remAdicionales: [] };
+
     const basico = num(d.basico);
     const totalBasico = r2(basico);
+    const sacImporte = r2(num(d.sac));
 
     const remAdicionales = (d.remAdicionales || []).map(x => ({ concepto: x.concepto, importe: r2(num(x.importe)) }));
     const totalRemAdicionales = r2(suma(remAdicionales.map(x => x.importe)));
@@ -104,7 +149,7 @@ const Lubricentro = (() => {
     const antiguedadImporte = r2(baseCalculo * antiguedadPct / 100);
     const asistenciaImporte = r2(baseCalculo * PARAM.asistenciaPct / 100);
 
-    const totalRemunerativo = r2(baseCalculo + antiguedadImporte + asistenciaImporte);
+    const totalRemunerativo = r2(baseCalculo + antiguedadImporte + asistenciaImporte + sacImporte);
 
     const noRemAdicionales = (d.noRemAdicionales || []).map(x => ({ concepto: x.concepto, importe: r2(num(x.importe)) }));
     const totalNoRemunerativo = r2(suma(noRemAdicionales.map(x => x.importe)));
@@ -123,6 +168,7 @@ const Lubricentro = (() => {
 
     return {
       modoLubri: true,
+      esFinal: final,
       tipoLiquidacion: 'lubricentro',
       lugarPago: String(d.lugar || '').trim(),
       fechaPagoAportes: d.fechaPagoAportes || '',
@@ -130,6 +176,7 @@ const Lubricentro = (() => {
       basico, totalBasico, totalRemAdicionales, baseCalculo,
       antiguedadPct, antiguedadImporte,
       asistenciaPct: PARAM.asistenciaPct, asistenciaImporte,
+      sacImporte,
       totalRemunerativo, remAdicionales, noRemAdicionales, totalNoRemunerativo,
       descuentos, totalDescuentos, neto,
       contribuciones, totalContribuciones
@@ -147,11 +194,13 @@ const Lubricentro = (() => {
   function renderRecibo(cliente, legajo, ctx, r, copia) {
     const esDuplicado = copia === 'duplicado';
     const v = '<td class="num"></td>';
+    // En liquidación final no se muestran filas en cero
+    const visible = (x) => !r.esFinal || x.importe;
 
     const filasRem = (r.remAdicionales || []).map(c => `<tr><td>${c.concepto}</td>${v}<td class="num">${fmt(c.importe)}</td>${v}${v}</tr>`).join('');
     const filasNoRem = r.noRemAdicionales.map(c => `<tr><td>${c.concepto}</td>${v}${v}<td class="num">${fmt(c.importe)}</td>${v}</tr>`).join('');
-    const filasDesc = r.descuentos.map(x => `<tr><td>${x.nombre}</td><td class="num">${x.pct}%</td>${v}${v}<td class="num">${fmt(x.importe)}</td></tr>`).join('');
-    const filasContrib = r.contribuciones.map(x =>
+    const filasDesc = r.descuentos.filter(visible).map(x => `<tr><td>${x.nombre}</td><td class="num">${x.pct}%</td>${v}${v}<td class="num">${fmt(x.importe)}</td></tr>`).join('');
+    const filasContrib = r.contribuciones.filter(visible).map(x =>
       `<tr><td>${x.nombre}</td><td class="num">${x.pct !== null && x.pct !== undefined ? x.pct + '%' : (x.unidad || '')}</td><td class="num">${fmt(x.importe)}</td></tr>`).join('');
 
     // Compatibilidad con liquidaciones viejas guardadas (tenían cantidad de 1/2 jornada y complemento de servicio)
@@ -159,6 +208,32 @@ const Lubricentro = (() => {
     const filaComplemento = r.complementoImporte
       ? `<tr><td>Complemento de servicio</td><td class="num">${r.complementoPct}%</td><td class="num">${fmt(r.complementoImporte)}</td>${v}${v}</tr>`
       : '';
+
+    // SAC: solo sale si se cargó un importe
+    const filaSac = r.sacImporte
+      ? `<tr><td>SAC Proporcional</td>${v}<td class="num">${fmt(r.sacImporte)}</td>${v}${v}</tr>`
+      : '';
+
+    const filasFijas = r.esFinal ? '' : `
+          <tr><td>Remuneración básica 1/2 jornada</td><td class="num">${unidadBasico}</td><td class="num">${fmt(r.totalBasico)}</td>${v}${v}</tr>
+          <tr><td>Antigüedad</td><td class="num">${r.antiguedadPct}%</td><td class="num">${fmt(r.antiguedadImporte)}</td>${v}${v}</tr>
+          ${filaComplemento}
+          <tr><td>Asistencia</td><td class="num">${r.asistenciaPct}%</td><td class="num">${fmt(r.asistenciaImporte)}</td>${v}${v}</tr>
+          ${filaSac}`;
+
+    const celdaBasico = r.esFinal
+      ? '<div></div>'
+      : `<div><div class="label">Remuneración básica 1/2 jornada</div><div class="valor">${fmt(r.basico)}</div></div>`;
+
+    const bloqueContrib = r.esFinal && !r.totalContribuciones ? '' : `
+      <div class="recibo-contrib-title">Contribuciones aplicables</div>
+      <table class="recibo-conceptos">
+        <thead><tr><th style="width:50%">Concepto</th><th>Un.</th><th>Importe</th></tr></thead>
+        <tbody>
+          ${filasContrib}
+          <tr class="totales"><td>TOTAL CONTRIBUCIONES</td><td></td><td class="num">${fmt(r.totalContribuciones)}</td></tr>
+        </tbody>
+      </table>`;
 
     const bloqueFirma = esDuplicado
       ? `<div class="recibo-firma"><div class="linea"></div>Firma del empleador</div>`
@@ -188,7 +263,7 @@ const Lubricentro = (() => {
       <div class="recibo-grid cols-3">
         <div><div class="label">Tipo de contrato</div><div class="valor">${legajo.tipoContrato || '—'}</div></div>
         <div><div class="label">Obra social</div><div class="valor">${legajo.obraSocial || '—'}</div></div>
-        <div><div class="label">Remuneración básica 1/2 jornada</div><div class="valor">${fmt(r.basico)}</div></div>
+        ${celdaBasico}
       </div>
       <div class="recibo-grid cols-5" style="grid-template-columns:repeat(6,1fr)">
         <div><div class="label">Fecha ingreso</div><div class="valor">${fecha(legajo.fechaIngreso)}</div></div>
@@ -204,34 +279,22 @@ const Lubricentro = (() => {
           <tr><th style="width:34%">Conceptos</th><th>Un.</th><th>Remunerativo</th><th>No remunerativo</th><th>Descuentos</th></tr>
         </thead>
         <tbody>
-          <tr><td>Remuneración básica 1/2 jornada</td><td class="num">${unidadBasico}</td><td class="num">${fmt(r.totalBasico)}</td>${v}${v}</tr>
-          <tr><td>Antigüedad</td><td class="num">${r.antiguedadPct}%</td><td class="num">${fmt(r.antiguedadImporte)}</td>${v}${v}</tr>
-          ${filaComplemento}
-          <tr><td>Asistencia</td><td class="num">${r.asistenciaPct}%</td><td class="num">${fmt(r.asistenciaImporte)}</td>${v}${v}</tr>
+          ${filasFijas}
           ${filasRem}
           ${filasNoRem}
           ${filasDesc}
           <tr class="totales">
             <td>TOTALES</td><td></td>
-            <td class="num">${fmt(r.totalRemunerativo)}</td>
+            <td class="num">${r.esFinal ? '' : fmt(r.totalRemunerativo)}</td>
             <td class="num">${fmt(r.totalNoRemunerativo)}</td>
-            <td class="num">${fmt(r.totalDescuentos)}</td>
+            <td class="num">${r.esFinal ? '' : fmt(r.totalDescuentos)}</td>
           </tr>
         </tbody>
       </table>
 
       <div class="recibo-neto">NETO A COBRAR &nbsp; ${fmt(r.neto)}</div>
       <div class="recibo-leyenda"><strong>Son pesos:</strong> ${aLetras(r.neto)}</div>
-
-      <div class="recibo-contrib-title">Contribuciones aplicables</div>
-      <table class="recibo-conceptos">
-        <thead><tr><th style="width:50%">Concepto</th><th>Un.</th><th>Importe</th></tr></thead>
-        <tbody>
-          ${filasContrib}
-          <tr class="totales"><td>TOTAL CONTRIBUCIONES</td><td></td><td class="num">${fmt(r.totalContribuciones)}</td></tr>
-        </tbody>
-      </table>
-
+      ${bloqueContrib}
       ${bloqueFirma}
       <div class="recibo-pie">Lugar y fecha de pago: ${r.lugarPago || cliente.provincia || ''}, ${ctx.fechaPago ? fecha(ctx.fechaPago) : '—'}</div>
     </div>`;
@@ -331,18 +394,25 @@ const Lubricentro = (() => {
   }
 
   function actualizarPreview() {
+    if (esFinal()) {
+      const total = r2(suma(leerFilas('lubListaNoRem').map(f => num(f.importe))));
+      $('lubPreviewTexto').innerHTML = `Solo conceptos no remunerativos. Total: <strong>${fmt(total)}</strong>`;
+      return;
+    }
     const totalBasico = r2(num($('lubBasico').value));
     const otros = r2(suma(leerFilas('lubListaRem').map(f => num(f.importe))));
     const base = r2(totalBasico + otros);
     const pct = num($('lubAntigPct').value);
     const antig = r2(base * pct / 100);
     const asis = r2(base * PARAM.asistenciaPct / 100);
+    const sac = r2(num($('lubSac').value));
     $('lubPreviewTexto').innerHTML =
       `Remuneración básica 1/2 jornada: <strong>${fmt(totalBasico)}</strong>` +
       (otros ? ` · Otros remunerativos: <strong>${fmt(otros)}</strong> · Base de cálculo: <strong>${fmt(base)}</strong>` : '') + ` · ` +
       `Antigüedad (${pct}%): <strong>${fmt(antig)}</strong> · ` +
-      `Asistencia (${PARAM.asistenciaPct}%): <strong>${fmt(asis)}</strong><br>` +
-      `Total remunerativo: <strong>${fmt(r2(base + antig + asis))}</strong>`;
+      `Asistencia (${PARAM.asistenciaPct}%): <strong>${fmt(asis)}</strong>` +
+      (sac ? ` · SAC Proporcional: <strong>${fmt(sac)}</strong>` : '') + `<br>` +
+      `Total remunerativo: <strong>${fmt(r2(base + antig + asis + sac))}</strong>`;
   }
 
   function agregarFila(contenedorId, tipo) {
@@ -376,11 +446,17 @@ const Lubricentro = (() => {
       const periodoManual = $('lubPeriodoManual').value.trim();
       const fechaPago = $('lubFechaRecibo').value;
       if (!clienteId || !legajoId || !periodo) { alert('Completá cliente, legajo y período antes de calcular.'); return; }
+      if (esFinal() && !leerFilas('lubListaNoRem').length) {
+        alert('Cargá al menos un concepto no remunerativo (nombre e importe).');
+        return;
+      }
 
       const [cliente, legajo] = await Promise.all([DB.getCliente(clienteId), DB.getLegajo(legajoId)]);
 
       const resultado = calcular({
+        esFinal: esFinal(),
         basico: $('lubBasico').value,
+        sac: $('lubSac').value,
         antigPct: $('lubAntigPct').value,
         ffepImporte: $('lubFfep').value,
         lugar: $('lubLugar').value,
@@ -392,10 +468,11 @@ const Lubricentro = (() => {
 
       const [anio, mes] = periodo.split('-');
       const periodoAuto = `${MESES[parseInt(mes, 10) - 1].toUpperCase()} ${anio}`;
+      // Si se cargó texto manual, reemplaza al mes en "Período abonado"
+      const periodoBase = periodoManual || periodoAuto;
       contexto = {
         clienteId, legajoId, periodo,
-        // Si se cargó texto manual, reemplaza al mes en "Período abonado"
-        periodoTexto: periodoManual || periodoAuto,
+        periodoTexto: resultado.esFinal ? `LIQUIDACIÓN FINAL - ${periodoBase}` : periodoBase,
         fechaPago, tipoLiquidacion: 'lubricentro', resultado
       };
 
@@ -473,6 +550,8 @@ const Lubricentro = (() => {
   }
 
   function init() {
+    prepararCampos();
+
     $('lubCliente').addEventListener('change', async (e) => {
       const sel = $('lubLegajo');
       const legajos = e.target.value ? await DB.getLegajosPorCliente(e.target.value) : [];
@@ -489,9 +568,12 @@ const Lubricentro = (() => {
       $('lubBasico').value = legajo.basico || '';
       $('lubLugar').value = (cli && cli.provincia) || '';
       $('lubPeriodoManual').value = '';
+      $('lubSac').value = '';
+      $('lubTipo').value = 'mensual';
       $('lubListaNoRem').innerHTML = '';
       $('lubListaRem').innerHTML = '';
       agregarFila('lubListaRem', 'rem');
+      aplicarModo();
       actualizarPreview();
       $('lubFormCard').style.display = 'block';
       $('lubResultadoCard').style.display = 'none';
@@ -502,6 +584,7 @@ const Lubricentro = (() => {
     $('btnLubAddRem').addEventListener('click', () => agregarFila('lubListaRem', 'rem'));
     $('btnLubAddNoRem').addEventListener('click', () => agregarFila('lubListaNoRem', 'norem'));
     $('lubListaRem').addEventListener('input', actualizarPreview);
+    $('lubListaNoRem').addEventListener('input', actualizarPreview);
     $('btnLubCalcular').addEventListener('click', calcularYMostrar);
     $('btnLubGuardar').addEventListener('click', guardar);
     $('btnLubImprimir').addEventListener('click', imprimir);
